@@ -1060,8 +1060,8 @@ function createSettingsPanel(options) {
                 <div id="special-answer-checks" class="form-section collapsed">
                     <button type="button" class="section-header" aria-expanded="false" aria-controls="special-answer-check-options"><span class="section-title">专项增强核对<span style="color:#E67E22;font-size:10px;font-weight:600;">实验性</span></span><svg class="section-arrow" viewBox="0 0 16 16" fill="none"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                     <div class="section-body" id="special-answer-check-options">
-                        <div class="checkbox-group" style="margin-top:12px;"><input type="checkbox" id="reference-image-evidence-check"><label for="reference-image-evidence-check">含参考配图题目先独立识图再评分</label></div>
-                        <div class="mode-desc">每份多一次识图请求，适合几何、电路和图表题。</div>
+                        <div class="checkbox-group" style="margin-top:12px;"><input type="checkbox" id="reference-image-evidence-check"><label for="reference-image-evidence-check">先独立识图再评分（防漏改/防自行添加或篡改）</label></div>
+                        <div class="mode-desc">每份多一次纯识图请求（不带题目和参考答案），适合文字较少、含参考配图或容易被参考答案带偏的题目。</div>
                         <div class="checkbox-group" style="margin-top:12px;"><input type="checkbox" id="scoped-question-evidence" aria-controls="scoped-question-options"><label for="scoped-question-evidence">总分题按小问逐项核对</label></div>
                         <div class="mode-desc">先识别每个小问的作答，再逐问给分。平台有多个分数框时，自动使用平台题号和满分。</div>
                         <div id="scoped-question-options" class="answer-check-options" hidden>
@@ -2383,10 +2383,16 @@ function fillFormFromActivePreset() {
     // 重置校验状态：清除上一配置残留的错误高亮（showErrors:false 只清不高亮）
     if (typeof validateRequiredFields === 'function') validateRequiredFields({ showErrors: false });
 
-    // 供应商下拉（仅用于管理供应商配置，默认选中 5plus1官方）
+    // 供应商下拉：优先选中当前方案工作流使用的供应商，其次使用已保存的活跃供应商，避免刷新后回落到 5plus1官方
     renderProviderDropdown();
     const currentProviderSelect = document.getElementById('ai-provider');
-    const defaultProvider = ProviderManager.data.providers['5plus1官方'] ? '5plus1官方' : Object.keys(ProviderManager.data.providers)[0];
+    const activeWorkflowProvider = config.workflowId && typeof WorkflowManager !== 'undefined'
+        ? WorkflowManager.getWorkflow(config.workflowId)?.model?.provider : '';
+    const defaultProvider = (activeWorkflowProvider && ProviderManager.data.providers[activeWorkflowProvider])
+        ? activeWorkflowProvider
+        : (ProviderManager.data.activeProvider && ProviderManager.data.providers[ProviderManager.data.activeProvider])
+            ? ProviderManager.data.activeProvider
+            : (ProviderManager.data.providers['5plus1官方'] ? '5plus1官方' : Object.keys(ProviderManager.data.providers)[0]);
     if (defaultProvider && currentProviderSelect) {
         currentProviderSelect.value = defaultProvider;
     }
@@ -4082,12 +4088,20 @@ function saveAISettings(event) {
         }
     }
 
-    // 保存供应商配置（仅保存当前编辑的供应商，不设置"活跃"供应商）
+    // 保存供应商配置，并记住当前编辑的供应商，避免刷新后回落到 5plus1官方
     const provider = ProviderManager.getProvider(providerName);
     if (provider) {
         if (providerName !== '5plus1官方') provider.endpoint = document.getElementById('api-endpoint').value;
         provider.apiKey = document.getElementById('api-key').value;
+        ProviderManager.data.activeProvider = providerName;
+        const modelKeys = Object.keys(provider.models || {});
+        if (!provider.models?.[ProviderManager.data.activeModel]) {
+            ProviderManager.data.activeModel = modelKeys[0] || '';
+        }
         if (ProviderManager.save() === false) return;
+        if (ProviderManager.hasAnyApiKey?.()) {
+            GM_setValue('ai-grading-show-onboarding', false);
+        }
     }
 
     // 保存工作流选择
@@ -4350,7 +4364,8 @@ function showOnboardingDialog(forceShow, mode) {
     _onboardingDialogOpen = true;
 
     mode = mode || 'first-launch';
-    if (!forceShow && ProviderManager.hasApiKey('5plus1官方') && mode !== 'new-question') {
+    if (!forceShow && mode !== 'new-question' && typeof ProviderManager !== 'undefined' &&
+        (ProviderManager.hasAnyApiKey ? ProviderManager.hasAnyApiKey() : ProviderManager.hasApiKey?.('5plus1官方'))) {
         _onboardingDialogOpen = false;
         return;
     }

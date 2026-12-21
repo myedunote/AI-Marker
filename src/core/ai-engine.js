@@ -719,6 +719,9 @@ const ProviderManager = {
         const credentials = this.getCredentialConfig(providerName);
         return Boolean(credentials.apiKey || credentials.officialAccountId);
     },
+    hasAnyApiKey() {
+        return Object.keys(this.data?.providers || {}).some(name => this.hasApiKey(name));
+    },
     getCurrentModelId() {
         return this.data.activeModel || '';
     },
@@ -1210,6 +1213,17 @@ function aiHttpModelError(status, code, detail) {
     return undefined;
 }
 
+const unsupportedTemperatureKeys = new Set();
+
+function shouldApplyDeterministicTemperature(config) {
+    if (!config?.gradingRequest || config._omitTemperature) return false;
+    if (config.reasoningEffort && config.reasoningEffort !== 'disabled') return false;
+    const model = String(config.model || '').trim();
+    if (/^(?:o[134](?:-|$)|gpt-5(?:-|$)|deepseek-reasoner)/i.test(model)) return false;
+    const cacheKey = `${config.endpoint || ''}|${model}`;
+    return !unsupportedTemperatureKeys.has(cacheKey);
+}
+
 function callAIOnce(prompt, base64DataArray, config, onStreamUpdate, extraImages, maxTokens, maxCompletionTokens = null) {
     const fail = error => withGradingModel(error, config);
     let apiKey = config.apiKey;
@@ -1270,10 +1284,14 @@ function callAIOnce(prompt, base64DataArray, config, onStreamUpdate, extraImages
         const removedIndexes = new Set(imgGate.removed.map(item => item.index));
         references.concat(studentImages).forEach((base64Data, index) => {
             if (removedIndexes.has(index)) return;
-            if (config.gradingRequest || references.length > 0) messageContent.push({ type: 'text', text: index < references.length
+            const isReference = index < references.length;
+            if (config.gradingRequest || references.length > 0) messageContent.push({ type: 'text', text: isReference
                 ? '以下图片是教师提供的参考资料（题目、参考答案或评分标准），不属于学生作答，不能据此认定学生写出了答案。'
-                : '以下图片是本次待批改的学生答卷。只评分学生实际写出的内容；答卷上的印刷题干与预印图形不属于学生作答。' });
-            messageContent.push({ type: "image_url", image_url: { url: `data:image/png;base64,${base64Data}` } });
+                : '以下图片是本次待批改的学生答卷。只按图面实际笔迹逐字识别并评分，即使字数极少也严禁自行添加、续写、补全或篡改内容；答卷上的印刷题干与预印图形不属于学生作答。' });
+            const imageUrl = isReference
+                ? { url: `data:image/png;base64,${base64Data}` }
+                : { url: `data:image/png;base64,${base64Data}`, detail: 'high' };
+            messageContent.push({ type: "image_url", image_url: imageUrl });
         });
 
         const requestBody = {
@@ -1281,6 +1299,9 @@ function callAIOnce(prompt, base64DataArray, config, onStreamUpdate, extraImages
             messages: [{ role: "user", content: messageContent }],
             stream: true
         };
+        if (shouldApplyDeterministicTemperature(config)) {
+            requestBody.temperature = 0;
+        }
         if (maxCompletionTokens !== null) requestBody.max_completion_tokens = maxCompletionTokens;
         else if (maxTokens !== null) requestBody.max_tokens = maxTokens;
 
@@ -1437,6 +1458,9 @@ function callAIOnce(prompt, base64DataArray, config, onStreamUpdate, extraImages
                     const error = authOutage ? officialRouteFailure() : new Error(aiHttpErrorMessage(res.status, billingLimit, modelError));
                     error.status = res.status;
                     if (!authOutage) error.code = billingLimit ? 'BILLING_LIMIT' : modelError;
+                    if (res.status === 400 && requestBody.temperature !== undefined && /\btemperature\b/i.test(String(errorMsg || ''))) {
+                        error.unsupportedTemperature = true;
+                    }
                     error.responseStarted = responseStarted;
                     error.routeUnavailable = !billingLimit && !responseStarted && (authOutage || [502, 503].includes(res.status)
                         || ([403, 451].includes(res.status) && /<html|<!doctype/i.test(responseText)));
@@ -1516,14 +1540,14 @@ function callAIOnce(prompt, base64DataArray, config, onStreamUpdate, extraImages
             }
         });
 
-        // Tampermonkey redirects are blocked in fetch mode, whose Chrome timeout is handled here.
-        if (config.officialApiLine && !settled) timeout = setTimeout(() => {
+        // 兜底请求超时：Tampermonkey fetch 模式或 OpenAI 兼容流式响应卡死时，GM_xmlhttpRequest 的 ontimeout 可能不触发。
+        if (!settled) timeout = setTimeout(() => {
             if (settled) return;
             settled = true;
             diagnosticOutcome = 'timeout';
             if (diagnostic) reportTransport('timeout');
             rejectTransportFailure(Object.assign(new Error('请求超时'), { code: 'AI_TIMEOUT', responseStarted: hasResponse() }));
-            request.abort();
+            request?.abort?.();
         }, 120000);
 
         if (signal) {
@@ -1532,7 +1556,7 @@ function callAIOnce(prompt, base64DataArray, config, onStreamUpdate, extraImages
                     settled = true;
                     diagnosticOutcome = 'cancelled';
                     if (diagnostic) reportTransport('aborted');
-                    request.abort();
+                    request?.abort?.();
                     reject(new Error('用户主动暂停'));
                 }
             };
@@ -1668,6 +1692,14 @@ async function callAI(prompt, base64DataArray, config, onStreamUpdate, extraImag
                 continue;
             }
             if (authOutage) throw error;
+            if (error.unsupportedTemperature && !config._omitTemperature) {
+                const cacheKey = `${config.endpoint || ''}|${String(config.model || '').trim()}`;
+                unsupportedTemperatureKeys.add(cacheKey);
+                config = { ...config, _omitTemperature: true };
+                if (budget) budget.remaining++;
+                console.warn(`⚠️ [callAI] 模型不支持 temperature 参数，已自动降级为默认采样重试: ${config.model}`);
+                continue;
+            }
             if (error.code === 'OUTPUT_TRUNCATED' && (supportsCompletionBudget || maxTokens !== null)) {
                 if (supportsCompletionBudget) {
                     // 豆包的总输出上限同时覆盖推理和评分正文。
