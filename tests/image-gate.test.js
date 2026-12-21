@@ -128,7 +128,7 @@ function loadEngineForRequest() {
         GM_getValue: (k, d) => d, GM_setValue: () => {},
         fetch: async () => { throw new Error('no net'); },
         atob: (s) => Buffer.from(s, 'base64').toString('binary'),
-        setTimeout: (fn) => fn(), clearTimeout: () => {},
+        setTimeout: (fn, ms) => (ms >= 60000 ? 0 : fn()), clearTimeout: () => {},
         AbortController, Math, JSON, Date, Error, RegExp, String, Number, Array, Object, Promise,
         parseFloat, parseInt, isNaN, isFinite,
         GM_xmlhttpRequest(options) {
@@ -375,7 +375,7 @@ async function runMainFlowWithImages(base64List) {
         document: { querySelector: () => null, getElementById: () => null },
         AbortController, JSON, Math, Date, Error, RegExp, String, Number, Array, Object, Promise,
         parseFloat, parseInt, isNaN, isFinite,
-        setTimeout: (fn) => fn(), clearTimeout: () => {},
+        setTimeout: (fn, ms) => (ms >= 60000 ? 0 : fn()), clearTimeout: () => {},
         atob: (s) => Buffer.from(s, 'base64').toString('binary'),
         filterUsableImagesForAI: (list) => filterUsableImagesForAI(list),   // 复用被测真实闸
         PresetManager: {
@@ -529,4 +529,62 @@ test('逐问双评共用一次转录，总分相同的小问分歧进入仲裁',
     assert.equal(result.dualEval.diff, 0);
     assert.equal(requests.length, 4);
     assert.ok(requests.slice(1).every(request => request.messages[0].content.every(item => item.type !== 'image_url')));
+});
+
+test('无参考配图时开启独立识图仍先纯识图再评分，且评分阶段不得篡改原文', async () => {
+    const { sandbox, requests } = loadEngineForRequest();
+    sandbox.PresetManager = { getMaxScore: () => 5 };
+    const student = png(900, 300);
+    sandbox.__students = [student];
+    sandbox.__config = {
+        referenceImageEvidenceCheck: true,
+        question: '写出水的化学式',
+        answer: 'H2O',
+        rubric: '写对H2O得5分，写错不得分',
+        endpoint: 'https://e.test',
+        apiKey: 'k',
+        model: 'gpt-4o-mini',
+        scoring: { maxScore: 5 }
+    };
+    respondWith(sandbox, requests, () => requests.length === 1
+        ? JSON.stringify({ status: '可辨认', answer: 'HO' })
+        : '【作答状态】\n可辨认\n【答案复述】\nH2O\n【得分】\n0\n【得分原文】\n[]');
+    const result = await vm.runInContext('callAIGrading(__students, __config)', sandbox);
+    assert.equal(requests.length, 2);
+    assert.equal(result.score, 0);
+    assert.equal(result.studentAnswer, 'HO');
+    assert.equal(requests[0].temperature, 0);
+    const firstImages = requests[0].messages[0].content.filter(item => item.type === 'image_url');
+    assert.equal(firstImages.length, 1);
+    assert.equal(firstImages[0].image_url.detail, 'high');
+    assert.ok(!JSON.stringify(requests[0].messages).includes('H2O'));
+    assert.equal(requests[1].messages[0].content.filter(item => item.type === 'image_url').length, 0);
+});
+
+test('批改请求遇到不支持 temperature 参数的 400 时自动降级重试并缓存', async () => {
+    const { sandbox, requests } = loadEngineForRequest();
+    sandbox.GM_xmlhttpRequest = opts => {
+        const body = JSON.parse(opts.data);
+        requests.push(body);
+        if (body.temperature !== undefined) {
+            opts.onload({
+                status: 400,
+                responseText: JSON.stringify({ error: { message: 'Unsupported parameter: temperature' } })
+            });
+            return;
+        }
+        opts.onload({
+            status: 200,
+            responseText: 'data: ' + JSON.stringify({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n'
+        });
+    };
+    const cfg = { endpoint: 'https://compat.test/v1/chat/completions', apiKey: 'k', model: 'custom-vlm', gradingRequest: true };
+    const first = await sandbox.callAI('识图', [png(800, 600)], cfg, null, []);
+    const second = await sandbox.callAI('识图', [png(800, 600)], cfg, null, []);
+    assert.equal(first, 'ok');
+    assert.equal(second, 'ok');
+    assert.equal(requests.length, 3);
+    assert.equal(requests[0].temperature, 0);
+    assert.equal(requests[1].temperature, undefined);
+    assert.equal(requests[2].temperature, undefined);
 });

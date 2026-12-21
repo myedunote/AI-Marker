@@ -29,7 +29,7 @@ function setup(responses, cfg) {
         isOfficialModelProvider: () => false,
         showInsufficientBalanceDialog: official => rechargeDialogs.push(official),
         window: { location: { hostname: 'grading.example' }, aiGradingState: { abortController: new AbortController() } },
-        setTimeout: callback => callback(),
+        setTimeout: (callback, ms) => (ms >= 60000 ? 0 : callback()),
         GM_xmlhttpRequest(options) {
             requests.push(JSON.parse(options.data));
             const response = responses.shift();
@@ -471,4 +471,53 @@ test('批改诊断故障不改变模型返回结果，独立请求沿用原有�
     context.window.aiGradingState.activeRun = { controller };
     assert.equal(await call(), '得分：8');
     assert.equal(diagnosticCalls, 1);
+});
+
+test('OpenAI兼容供应商请求挂起无 ontimeout 时，120 秒兜底超时中止并可在无人模式重试成功', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const aborts = [];
+    let attempt = 0;
+    const context = {
+        console: { log() {}, warn() {}, error() {} },
+        URL, TextEncoder, setTimeout, clearTimeout, document: {}, DIAGNOSTIC_SCRIPT_VERSION: 'test',
+        isOfficialModelProvider: () => false,
+        showInsufficientBalanceDialog: () => {},
+        window: { location: { hostname: 'grading.example' }, aiGradingState: { abortController: new AbortController() } },
+        GM_xmlhttpRequest(options) {
+            attempt++;
+            if (attempt === 1) {
+                // 模拟 OpenAI 兼容流式接口返回响应头后卡死且脚本管理器未触发 ontimeout
+                queueMicrotask(() => {
+                    options.onreadystatechange?.({ readyState: 2, status: 200, responseHeaders: 'content-type: text/event-stream\r\n' });
+                    options.onprogress?.({ status: 200, responseText: 'data: {"choices":[{"delta":{"content":"得分："}}]}\n\n' });
+                });
+                return { abort() { aborts.push(attempt); } };
+            }
+            queueMicrotask(() => {
+                options.onload({ status: 200, responseText: event({ delta: { content: '得分：8' }, finish_reason: 'stop' }) + 'data: [DONE]\n\n' });
+            });
+            return { abort() { aborts.push(attempt); } };
+        }
+    };
+    vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src/core/runtime.js'), 'utf8'), context);
+    vm.runInContext(fs.readFileSync('src/core/diagnostic-log.js', 'utf8'), context);
+    vm.runInContext(officialEndpointCheck + transport, context);
+
+    const unattendedRetryBudget = { remaining: 2, async retry() { this.remaining--; return true; } };
+    const promise = context.callAI('题目', ['image'], {
+        provider: 'OpenAI兼容',
+        endpoint: 'https://openai-compat.example.test/v1/chat/completions',
+        apiKey: 'sk-compat-test',
+        model: 'gpt-4o',
+        officialApiLine: '',
+        unattendedRetryBudget,
+        retryPolicy: { retryOnTimeout: true }
+    });
+    await Promise.resolve();
+    t.mock.timers.tick(120000);
+    assert.equal(await promise, '得分：8');
+    assert.equal(attempt, 2);
+    assert.deepEqual(aborts, [1]);
+    assert.equal(unattendedRetryBudget.remaining, 1);
 });

@@ -953,8 +953,10 @@ async function runInitBody() {
     createMainButton();
     startConfigurationRefresh();
 
-    // 首次启动或重置后显示新手引导
-    const showOnboarding = GM_getValue('ai-grading-show-onboarding', true);
+    // 首次启动或重置后显示新手引导（已配置任意供应商密钥时不再重复弹出）
+    const hasConfiguredProvider = typeof ProviderManager !== 'undefined'
+        && (ProviderManager.hasAnyApiKey ? ProviderManager.hasAnyApiKey() : ProviderManager.hasApiKey?.('5plus1官方'));
+    const showOnboarding = GM_getValue('ai-grading-show-onboarding', true) && !hasConfiguredProvider;
     if (showOnboarding) {
         // 先创建设置面板但不打开（避免空表单与 OOBE 竞争）
         createSettingsPanel({ deferOpen: true });
@@ -1136,7 +1138,10 @@ async function runNewTaskOnboardingFlow(currentUrlId) {
     }
 
     if (!GM_getValue(QUESTION_ONBOARDING_DISABLED, false)) {
-        if (!ProviderManager.hasApiKey('5plus1官方')) {
+        const hasConfiguredProvider = ProviderManager.hasAnyApiKey
+            ? ProviderManager.hasAnyApiKey()
+            : ProviderManager.hasApiKey('5plus1官方');
+        if (!hasConfiguredProvider) {
             showOnboardingDialog(true, 'first-launch');
             return;
         }
