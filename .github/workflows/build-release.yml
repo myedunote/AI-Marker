@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - dev
+  workflow_call:
   workflow_dispatch:
     inputs:
       channel:
@@ -30,6 +31,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'workflow_call' && 'dev' || '' }}
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -91,7 +93,9 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           RELEASE_TAG="latest-dev"
-          NOTES="自动构建版本：\`v${VERSION}\`（Commit: \`${GITHUB_SHA::7}\`）
+          HEAD_SHA=$(git rev-parse HEAD)
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          NOTES="自动构建版本：\`v${VERSION}\`（Commit: \`${SHORT_SHA}\`）
 
           ### 油猴一键安装 / 自动更新链接
           https://github.com/${REPO}/releases/download/${RELEASE_TAG}/ai_marker.user.js"
@@ -100,7 +104,7 @@ jobs:
             gh release edit "${RELEASE_TAG}" \
               --title "AI-Marker-Suite Custom (v${VERSION})" \
               --notes "${NOTES}" \
-              --target "${GITHUB_SHA}"
+              --target "${HEAD_SHA}"
             gh release upload "${RELEASE_TAG}" \
               dist/ai_marker.user.js \
               dist/zhixue_ai_marking.user.js \
@@ -113,5 +117,5 @@ jobs:
               dist/manifest.json \
               --title "AI-Marker-Suite Custom (v${VERSION})" \
               --notes "${NOTES}" \
-              --target "${GITHUB_SHA}"
+              --target "${HEAD_SHA}"
           fi
