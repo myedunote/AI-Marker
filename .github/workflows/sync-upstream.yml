@@ -1,0 +1,79 @@
+name: Sync Upstream Dev
+
+on:
+  schedule:
+    # 每天北京时间 09:00（UTC 01:00）自动检查上游更新
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-dev
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      updated: ${{ steps.rebase.outputs.updated }}
+    steps:
+      - name: Checkout dev branch
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream dev
+        run: |
+          git remote add upstream https://github.com/five-plus-one/AI-Marker-Suite.git
+          git fetch upstream dev
+
+      - name: Check and rebase onto upstream/dev
+        id: rebase
+        run: |
+          BEHIND=$(git rev-list --count HEAD..upstream/dev)
+          echo "Upstream commits ahead of current dev: ${BEHIND}"
+          if [ "${BEHIND}" -eq 0 ]; then
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            echo "Already up to date with upstream/dev."
+            exit 0
+          fi
+
+          if ! git rebase upstream/dev; then
+            echo "::error::Rebase onto upstream/dev encountered conflicts. Please resolve locally with 'git fetch upstream dev && git rebase upstream/dev'."
+            git rebase --abort
+            exit 1
+          fi
+
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        if: steps.rebase.outputs.updated == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Run unit tests before pushing
+        if: steps.rebase.outputs.updated == 'true'
+        run: |
+          npm ci
+          npm test
+
+      - name: Push rebased dev branch
+        if: steps.rebase.outputs.updated == 'true'
+        run: git push --force-with-lease origin dev
+
+  release:
+    needs: sync
+    if: needs.sync.outputs.updated == 'true'
+    uses: ./.github/workflows/build-release.yml
+    permissions:
+      contents: write
