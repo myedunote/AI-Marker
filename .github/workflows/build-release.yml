@@ -1,0 +1,117 @@
+name: Build and Release Userscript
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: '构建渠道（dev / preview / stable）'
+        required: false
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - preview
+          - stable
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build userscript
+        env:
+          BUILD_CHANNEL: ${{ inputs.channel || 'dev' }}
+        run: npm run build -- --channel="${BUILD_CHANNEL}"
+
+      - name: Verify bundle
+        run: npm run verify:bundle
+
+      - name: Point userscript update URLs to this repository
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const repo = process.env.REPO;
+            const releaseUrl = `https://github.com/${repo}/releases/download/latest-dev/ai_marker.user.js`;
+            for (const file of ["dist/ai_marker.user.js", "dist/zhixue_ai_marking.user.js"]) {
+              if (!fs.existsSync(file)) continue;
+              const src = fs.readFileSync(file, "utf8")
+                .replace(/^(\/\/ @downloadURL\s+).*$/m, `$1${releaseUrl}`)
+                .replace(/^(\/\/ @updateURL\s+).*$/m, `$1${releaseUrl}`);
+              fs.writeFileSync(file, src, "utf8");
+            }
+          '
+
+      - name: Read built version
+        id: meta
+        run: |
+          VERSION=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("dist/manifest.json", "utf8")).version)')
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-marker-userscript-${{ steps.meta.outputs.version }}
+          path: |
+            dist/ai_marker.user.js
+            dist/zhixue_ai_marking.user.js
+            dist/manifest.json
+
+      - name: Publish rolling Release (latest-dev)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          RELEASE_TAG="latest-dev"
+          NOTES="自动构建版本：\`v${VERSION}\`（Commit: \`${GITHUB_SHA::7}\`）
+
+          ### 油猴一键安装 / 自动更新链接
+          https://github.com/${REPO}/releases/download/${RELEASE_TAG}/ai_marker.user.js"
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release edit "${RELEASE_TAG}" \
+              --title "AI-Marker-Suite Custom (v${VERSION})" \
+              --notes "${NOTES}" \
+              --target "${GITHUB_SHA}"
+            gh release upload "${RELEASE_TAG}" \
+              dist/ai_marker.user.js \
+              dist/zhixue_ai_marking.user.js \
+              dist/manifest.json \
+              --clobber
+          else
+            gh release create "${RELEASE_TAG}" \
+              dist/ai_marker.user.js \
+              dist/zhixue_ai_marking.user.js \
+              dist/manifest.json \
+              --title "AI-Marker-Suite Custom (v${VERSION})" \
+              --notes "${NOTES}" \
+              --target "${GITHUB_SHA}"
+          fi
