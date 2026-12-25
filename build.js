@@ -368,6 +368,8 @@ const BUILD_CONFIGS = [
                 'bucket1-1315484122.cos.ap-shanghai.myqcloud.com',
                 'yjimage.oss-cn-hangzhou.aliyuncs.com',
                 'static.7net.cc',
+                'github.com',
+                'objects.githubusercontent.com',
                 'raw.githubusercontent.com',
                 'yj-oss.yunxiao.com',
                 'obs-yyj-sd.obs.cn-north-4.myhuaweicloud.com',
@@ -461,22 +463,23 @@ function computeVersion(baseVersion) {
 }
 
 // ========== 渠道 URL 配置 ==========
+const CUSTOM_RELEASE_BASE = 'https://github.com/myedunote/AI-Marker/releases/download/latest-dev';
 const CHANNEL_URLS = {
     prtest: {
-        manifestUrl: `https://auto-update.aimarking.five-plus-one.com/ota/dev/prtest/${PR_NUMBER}.manifest.json`,
-        scriptUrl: `https://auto-update.aimarking.five-plus-one.com/ota/dev/prtest/${PR_NUMBER}.user.js`,
+        manifestUrl: `${CUSTOM_RELEASE_BASE}/manifest.json`,
+        scriptUrl: `${CUSTOM_RELEASE_BASE}/ai_marker.user.js`,
     },
     stable: {
-        manifestUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/manifest.json',
-        scriptUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/ai_marker.user.js',
+        manifestUrl: `${CUSTOM_RELEASE_BASE}/manifest.json`,
+        scriptUrl: `${CUSTOM_RELEASE_BASE}/ai_marker.user.js`,
     },
     preview: {
-        manifestUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/preview/manifest.json',
-        scriptUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/preview/ai_marker.user.js',
+        manifestUrl: `${CUSTOM_RELEASE_BASE}/manifest.json`,
+        scriptUrl: `${CUSTOM_RELEASE_BASE}/ai_marker.user.js`,
     },
     dev: {
-        manifestUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/dev/manifest.json',
-        scriptUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/dev/ai_marker.user.js',
+        manifestUrl: `${CUSTOM_RELEASE_BASE}/manifest.json`,
+        scriptUrl: `${CUSTOM_RELEASE_BASE}/ai_marker.user.js`,
     },
 };
 

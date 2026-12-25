@@ -5,28 +5,28 @@ const SCRIPT_CONFIG = {
     /** 当前脚本版本号，修改此处即可同步更新所有引用 */
     VERSION: '1.21.79.6',
 
-    /** 轻量级更新检查 UL（优先使用，~1KB）—— stable 渠道默认值 */
-    MANIFEST_URL: 'https://auto-update.aimarking.five-plus-one.com/ota/manifest.json',
+    /** 轻量级更新检查 UL（优先使用，~1KB）—— 指向个人 Fork Release */
+    MANIFEST_URL: 'https://github.com/myedunote/AI-Marker/releases/download/latest-dev/manifest.json',
 
-    /** 远端原始脚本地址（降级使用 + 立即更新）—— stable 渠道默认值 */
-    UPDATE_CHECK_URL: 'https://auto-update.aimarking.five-plus-one.com/ota/ai_marker.user.js',
+    /** 远端原始脚本地址（降级使用 + 立即更新）—— 指向个人 Fork Release */
+    UPDATE_CHECK_URL: 'https://github.com/myedunote/AI-Marker/releases/download/latest-dev/ai_marker.user.js',
 
-    /** 渠道定义 */
+    /** 渠道定义（统一指向个人 Fork Release，避免内置更新按钮覆盖为上游原版） */
     CHANNELS: {
         stable: {
             label: '稳定版',
-            manifestUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/manifest.json',
-            scriptUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/ai_marker.user.js',
+            manifestUrl: 'https://github.com/myedunote/AI-Marker/releases/download/latest-dev/manifest.json',
+            scriptUrl: 'https://github.com/myedunote/AI-Marker/releases/download/latest-dev/ai_marker.user.js',
         },
         preview: {
             label: '预览版',
-            manifestUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/preview/manifest.json',
-            scriptUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/preview/ai_marker.user.js',
+            manifestUrl: 'https://github.com/myedunote/AI-Marker/releases/download/latest-dev/manifest.json',
+            scriptUrl: 'https://github.com/myedunote/AI-Marker/releases/download/latest-dev/ai_marker.user.js',
         },
         dev: {
             label: '开发版',
-            manifestUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/dev/manifest.json',
-            scriptUrl: 'https://auto-update.aimarking.five-plus-one.com/ota/dev/ai_marker.user.js',
+            manifestUrl: 'https://github.com/myedunote/AI-Marker/releases/download/latest-dev/manifest.json',
+            scriptUrl: 'https://github.com/myedunote/AI-Marker/releases/download/latest-dev/ai_marker.user.js',
         },
     },
 
